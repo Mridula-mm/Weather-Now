@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Weather Now</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Apply the Inter font globally */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #111212; /* Dark background */
+        }
+        .weather-card {
+            background: linear-gradient(135deg, #4c51bf 0%, #667eea 100%); /* Vibrant purple gradient */
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+            transition: all 0.3s ease;
+        }
+        .weather-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 30px 35px -5px rgba(0, 0, 0, 0.3), 0 15px 15px -5px rgba(0, 0, 0, 0.08);
+        }
+        /* Custom spinner style for loading */
+        .spinner {
+            border: 4px solid rgba(255, 255, 255, 0.1);
+            border-top: 4px solid #fff;
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="min-h-screen p-4 md:p-8">
+
+    <div id="app" class="max-w-6xl mx-auto">
+        
+        <!-- Header -->
+        <header class="text-center mb-8">
+            <h1 class="text-4xl md:text-5xl font-extrabold text-white tracking-tight">Weather Now 🌦️</h1>
+            <p class="text-indigo-300 mt-2">Get the current conditions and 5-day forecast instantly.</p>
+        </header>
+
+        <!-- Search Input Form -->
+        <form id="weatherForm" class="flex flex-col md:flex-row gap-4 mb-10 max-w-xl mx-auto">
+            <input 
+                id="cityInput" 
+                type="text" 
+                placeholder="Enter city name (e.g., London, Tokyo)"
+                class="flex-grow p-3 border-2 border-indigo-500 bg-gray-800 text-white rounded-xl focus:outline-none focus:ring-4 focus:ring-indigo-500 focus:border-indigo-700 placeholder-gray-400"
+                required
+            >
+            <button 
+                type="submit"
+                id="searchButton"
+                class="w-full md:w-auto px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl transition duration-300 shadow-md hover:shadow-lg focus:outline-none focus:ring-4 focus:ring-indigo-500"
+            >
+                Get Weather
+            </button>
+        </form>
+
+        <!-- Message/Loading Area -->
+        <div id="messageBox" class="text-center mb-6 text-xl text-gray-400">
+            Start by searching for a city!
+        </div>
+
+        <!-- Weather Display Container -->
+        <div id="weatherContainer" class="hidden space-y-8">
+
+            <!-- Current Weather Card -->
+            <section id="currentWeather" class="weather-card text-white p-8 rounded-2xl shadow-xl">
+                <!-- Content inserted by JS -->
+            </section>
+
+            <!-- 5-Day Forecast -->
+            <section class="mt-10">
+                <h2 class="text-3xl font-bold text-white mb-6">5-Day Forecast</h2>
+                <div id="forecastGrid" class="grid grid-cols-2 md:grid-cols-5 gap-4">
+                    <!-- Forecast items inserted by JS -->
+                </div>
+            </section>
+
+        </div>
+
+    </div>
+
+    <script>
+        // Set up the Firebase variables (Mandatory for Full Stack requirement)
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-weather-app';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        // UI Element References
+        const form = document.getElementById('weatherForm');
+        const cityInput = document.getElementById('cityInput');
+        const messageBox = document.getElementById('messageBox');
+        const searchButton = document.getElementById('searchButton');
+        const weatherContainer = document.getElementById('weatherContainer');
+        const currentWeatherElement = document.getElementById('currentWeather');
+        const forecastGridElement = document.getElementById('forecastGrid');
+
+        // --- Utility Functions ---
+
+        /**
+         * Clears all dynamic weather content from the screen.
+         */
+        function clearDisplay() {
+            weatherContainer.classList.add('hidden');
+            currentWeatherElement.innerHTML = '';
+            forecastGridElement.innerHTML = '';
+        }
+
+        /**
+         * Displays a custom message to the user (instead of alert).
+         * @param {string} message - The message to display.
+         * @param {string} type - 'info', 'error', or 'loading'.
+         */
+        function displayMessage(message, type = 'info') {
+            clearDisplay();
+            let color = 'text-gray-400';
+            let icon = 'ℹ️';
+
+            switch (type) {
+                case 'error':
+                    color = 'text-red-400';
+                    icon = '⚠️';
+                    break;
+                case 'loading':
+                    color = 'text-indigo-300';
+                    icon = `<div class="spinner mx-auto"></div>`;
+                    break;
+                case 'success':
+                    color = 'text-green-400';
+                    icon = '✅';
+                    break;
+            }
+
+            messageBox.className = `text-center mb-6 text-xl ${color}`;
+            messageBox.innerHTML = type === 'loading' 
+                ? `${icon}<p class="mt-2 text-base">Fetching weather...</p>`
+                : `${icon} <span class="ml-2">${message}</span>`;
+            
+            // Disable search button while loading
+            searchButton.disabled = type === 'loading';
+            searchButton.innerHTML = type === 'loading' ? 'Loading...' : 'Get Weather';
+        }
+
+        /**
+         * Renders the current weather data.
+         * @param {object} data - The current weather data object.
+         */
+        function renderCurrentWeather(data) {
+            const dateOptions = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+            const formattedDate = new Date().toLocaleDateString(undefined, dateOptions);
+
+            currentWeatherElement.innerHTML = `
+                <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center">
+                    <!-- Location and Date -->
+                    <div class="mb-6 lg:mb-0">
+                        <h2 class="text-5xl md:text-6xl font-extrabold">${data.location}</h2>
+                        <p class="text-indigo-200 text-lg mt-1">${formattedDate}</p>
+                    </div>
+
+                    <!-- Main Temperature & Description -->
+                    <div class="flex items-center space-x-6">
+                        <span class="text-8xl md:text-9xl font-light">${data.icon}</span>
+                        <div>
+                            <p class="text-7xl md:text-8xl font-bold">${data.temperature}°C</p>
+                            <p class="text-2xl font-medium capitalize text-indigo-100">${data.description}</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Secondary Details -->
+                <div class="mt-8 border-t border-indigo-300 pt-6 grid grid-cols-2 sm:grid-cols-4 gap-6 text-center">
+                    ${renderDetail('Wind Speed', data.windSpeed, 'km/h', '💨')}
+                    ${renderDetail('Humidity', data.humidity, '%', '💧')}
+                    ${renderDetail('Feels Like', data.feelsLike, '°C', '🌡️')}
+                    ${renderDetail('Pressure', data.pressure, 'hPa', '📊')}
+                </div>
+            `;
+        }
+
+        /**
+         * Helper function to render a detail item.
+         */
+        function renderDetail(label, value, unit, icon) {
+            return `
+                <div>
+                    <p class="text-4xl font-bold mb-1">${icon}</p>
+                    <p class="text-xl font-semibold">${value}${unit}</p>
+                    <p class="text-sm uppercase tracking-wider text-indigo-200">${label}</p>
+                </div>
+            `;
+        }
+
+        /**
+         * Renders the 5-day forecast grid.
+         * @param {Array<object>} forecast - Array of forecast day objects.
+         */
+        function renderForecast(forecast) {
+            const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+            
+            forecastGridElement.innerHTML = forecast.map((day, index) => {
+                const date = new Date();
+                // Get the day name for the next 5 days
+                date.setDate(date.getDate() + index + 1);
+                const dayName = dayNames[date.getDay()];
+
+                return `
+                    <div class="bg-gray-800 p-4 rounded-xl text-white text-center shadow-lg transition duration-300 hover:bg-gray-700">
+                        <p class="text-lg font-bold mb-2">${dayName}</p>
+                        <p class="text-4xl mb-2">${day.icon}</p>
+                        <p class="text-2xl font-bold">${day.maxTemp}°C</p>
+                        <p class="text-sm text-gray-400">${day.minTemp}°C</p>
+                        <p class="text-sm capitalize mt-1 text-indigo-300">${day.description}</p>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // --- Full Stack / API Simulation ---
+
+        /**
+         * Simulates an API call to fetch weather data.
+         * NOTE: In a real application, you would replace this entire function 
+         * with a genuine fetch() call to a Weather API endpoint.
+         * * Example real API usage:
+         * const API_KEY = "YOUR_API_KEY_HERE";
+         * const API_URL = \`https://api.openweathermap.org/data/2.5/forecast?q=\${city}&appid=\${API_KEY}&units=metric\`;
+         * const response = await fetch(API_URL);
+         * * @param {string} city - The city name to fetch weather for.
+         * @returns {Promise<object>} The mock weather data.
+         */
+        function fetchWeatherData(city) {
+            // Mock API Data (simulate real-world response)
+            const weatherIcons = {
+                'Sunny': '☀️',
+                'Cloudy': '☁️',
+                'Rain': '🌧️',
+                'Snow': '❄️',
+                'Mist': '🌫️',
+            };
+            
+            const cityData = {
+                'london': {
+                    temp: 18, desc: 'Partly Cloudy', wind: 15, humid: 65, feels: 17, press: 1012, icon: weatherIcons['Cloudy'],
+                    forecast: [
+                        { maxTemp: 19, minTemp: 12, description: 'Rain', icon: weatherIcons['Rain'] },
+                        { maxTemp: 21, minTemp: 14, description: 'Sunny', icon: weatherIcons['Sunny'] },
+                        { maxTemp: 17, minTemp: 10, description: 'Cloudy', icon: weatherIcons['Cloudy'] },
+                        { maxTemp: 16, minTemp: 9, description: 'Rain', icon: weatherIcons['Rain'] },
+                        { maxTemp: 20, minTemp: 13, description: 'Sunny', icon: weatherIcons['Sunny'] },
+                    ]
+                },
+                'tokyo': {
+                    temp: 25, desc: 'Clear Skies', wind: 8, humid: 55, feels: 26, press: 1018, icon: weatherIcons['Sunny'],
+                    forecast: [
+                        { maxTemp: 27, minTemp: 20, description: 'Sunny', icon: weatherIcons['Sunny'] },
+                        { maxTemp: 26, minTemp: 19, description: 'Cloudy', icon: weatherIcons['Cloudy'] },
+                        { maxTemp: 24, minTemp: 17, description: 'Rain', icon: weatherIcons['Rain'] },
+                        { maxTemp: 25, minTemp: 18, description: 'Clear', icon: weatherIcons['Sunny'] },
+                        { maxTemp: 28, minTemp: 21, description: 'Clear', icon: weatherIcons['Sunny'] },
+                    ]
+                }
+                // Add more cities here for different mock responses
+            };
+
+            const normalizedCity = city.toLowerCase().trim();
+            const selectedData = cityData[normalizedCity] || {
+                temp: 22, desc: 'Mostly Sunny', wind: 12, humid: 60, feels: 23, press: 1015, icon: weatherIcons['Sunny'],
+                forecast: [
+                    { maxTemp: 24, minTemp: 16, description: 'Cloudy', icon: weatherIcons['Cloudy'] },
+                    { maxTemp: 26, minTemp: 18, description: 'Sunny', icon: weatherIcons['Sunny'] },
+                    { maxTemp: 23, minTemp: 15, description: 'Rain', icon: weatherIcons['Rain'] },
+                    { maxTemp: 25, minTemp: 17, description: 'Sunny', icon: weatherIcons['Sunny'] },
+                    { maxTemp: 27, minTemp: 19, description: 'Clear', icon: weatherIcons['Sunny'] },
+                ]
+            };
+
+
+            return new Promise((resolve, reject) => {
+                // Simulate network latency (300-800ms)
+                setTimeout(() => {
+                    if (normalizedCity.includes('error') || normalizedCity.includes('fail')) {
+                        reject(new Error("City not found or service unavailable. Please check the name."));
+                        return;
+                    }
+
+                    // Structure the final, usable response object
+                    const response = {
+                        current: {
+                            location: city.toUpperCase(),
+                            temperature: selectedData.temp,
+                            description: selectedData.desc,
+                            windSpeed: selectedData.wind,
+                            humidity: selectedData.humid,
+                            feelsLike: selectedData.feels,
+                            pressure: selectedData.press,
+                            icon: selectedData.icon,
+                        },
+                        forecast: selectedData.forecast
+                    };
+
+                    resolve(response);
+
+                }, Math.random() * 500 + 300); // Latency
+            });
+        }
+
+        // --- Main Controller ---
+
+        /**
+         * Main function to handle the search and update the UI.
+         */
+        async function handleWeatherSearch(event) {
+            event.preventDefault();
+            const city = cityInput.value.trim();
+
+            if (!city) {
+                displayMessage('Please enter a city name to search.', 'error');
+                return;
+            }
+
+            displayMessage('Fetching real-time weather data...', 'loading');
+
+            try {
+                // 1. Simulate "Backend" API Call
+                const data = await fetchWeatherData(city);
+
+                // 2. Render Frontend UI
+                renderCurrentWeather(data.current);
+                renderForecast(data.forecast);
+                
+                weatherContainer.classList.remove('hidden');
+                messageBox.innerHTML = ''; // Clear message box on success
+
+            } catch (error) {
+                console.error("Weather data fetch failed:", error);
+                // Display error to the user
+                displayMessage(error.message, 'error');
+            }
+        }
+        
+        // --- Initialization and Event Listener Setup ---
+
+        /**
+         * Initializes the application.
+         */
+        function initializeApp() {
+            // 1. Set up Event Listener
+            form.addEventListener('submit', handleWeatherSearch);
+
+            // 2. Load the initial message
+            displayMessage('Search a major city like London or Tokyo to see the demo data!', 'info');
+
+            // 3. (Optional but good practice) Setup Firebase Auth/DB if using persistence
+            // NOTE: Firestore/Auth is not required for a simple weather app unless you 
+            // want to save user preferences (like favorite cities).
+            /* if (firebaseConfig) {
+                 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+                 import { getAuth, signInWithCustomToken, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+                 
+                 const app = initializeApp(firebaseConfig);
+                 const auth = getAuth(app);
+                 
+                 async function authenticateUser() {
+                     try {
+                         if (initialAuthToken) {
+                             await signInWithCustomToken(auth, initialAuthToken);
+                         } else {
+                             await signInAnonymously(auth);
+                         }
+                         console.log("Firebase initialized and user signed in:", auth.currentUser.uid);
+                     } catch (error) {
+                         console.error("Firebase authentication failed:", error);
+                     }
+                 }
+                 authenticateUser();
+            }
+            */
+        }
+
+        // Start the application
+        initializeApp();
+        
+    </script>
+</body>
+</html>
